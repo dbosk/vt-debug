@@ -53,3 +53,6 @@ rspq-end.json
 __pycache__/
 noweb_lexer.py
 _minted*
+
+# Coding sheet: names, logins and free-text answers (never commit)
+quiz-coding-sheet.csv
