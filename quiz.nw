@@ -1392,6 +1392,54 @@ def test_the_consent_set_comes_out_of_a_read_report():
     assert consenting(rows) == {f"{COURSE}/Ann Andersson"}
 @
 
+The three answers a consent item can have in the CSV report are
+true, false, and nothing; only the first is consent.
+A third student who answered nothing at all, every block empty with
+the status \enquote{No Answer}, completes the cases, and each is
+checked on its own, through the reader, so that a change in either
+the reader or the filter shows.
+
+<<test doubles for the report>>=
+CY = ("Cy Carlsson,3,7,PRGI,2026-01-04,20,1"
+      ",i1,true-false,,0,No Answer"
+      ",i2,essay,,0,No Answer"
+      ",i3,choice,,0,No Answer"
+      ",i4,choice,,0,No Answer")
+@
+
+<<test functions>>=
+def test_a_true_answer_is_consent():
+    rows = read_report(report_of([ANN]), report_titles())
+    assert rows[0][CONSENT] == "true"
+    assert consenting(rows) == {f"{COURSE}/Ann Andersson"}
+
+
+def test_a_false_answer_is_not_consent():
+    rows = read_report(report_of([BO]), report_titles())
+    assert rows[0][CONSENT] == "false"
+    assert consenting(rows) == set()
+
+
+def test_a_blank_answer_is_not_consent():
+    rows = read_report(report_of([CY]), report_titles())
+    assert rows[0][CONSENT] == ""
+    assert consenting(rows) == set()
+@
+
+The guard against the JSON format must let the CSV report through and
+stop a JSON one, whatever its outer bracket.
+
+<<test functions>>=
+def test_only_the_csv_report_is_read():
+    require_csv_report(report_of([ANN, BO]))
+    for text in ('[{"Name": "Ann"}]', '{"rows": []}'):
+        try:
+            require_csv_report(text)
+        except SystemExit:
+            continue
+        raise AssertionError(f"a JSON report passed: {text[:10]}")
+@
+
 \subsubsection{Fetching the report from Canvas}
 
 Just as we create the quizzes with [[canvaslms]], we extract the
@@ -1400,6 +1448,21 @@ lookup and the report machinery, so the program reuses them instead of
 reimplementing the Canvas API calls.
 The report is generated on demand by Canvas, so we request it, wait for
 it, and download the CSV it points to.
+
+The format has to be asked for by name.
+Canvas can write the report as CSV or as JSON, and the two are not
+equally informative: in the JSON format a true/false item answered
+false comes out as an empty string, the same as an item left blank,
+while the CSV format writes [[false]] and leaves only the blank empty
+(with the status \enquote{No Answer}); this was found while fixing
+[[canvaslms]] issue \#655.
+For the consent item that difference is the difference between a
+student who declined and one who did not answer.
+[[canvaslms]]'s own report request has chosen its format differently
+between versions, so the fetcher does not rely on it: it posts the
+request itself, naming CSV, and then refuses a downloaded file that
+does not look like the CSV report, rather than reading JSON as if it
+were CSV.
 Canvas serves that file as UTF-8 without saying so, and [[requests]]
 then guesses Latin-1, which turns every Swedish letter in the students'
 own words into two wrong characters; decoding the bytes ourselves is
@@ -1415,6 +1478,35 @@ def fetch_results(which, titles):
     return fetch_report(QUIZ_TITLES[which], titles)
 
 
+REPORT_FORMAT = "csv"
+
+
+def request_csv_report(course, quiz_id, requester):
+    """Ask Canvas for a New Quiz's student-analysis report as CSV.
+
+    Returns the canvasapi Progress object to poll.
+    """
+    import canvasapi.progress
+
+    response = requester.request(
+        method="POST",
+        endpoint=f"courses/{course.id}/quizzes/{quiz_id}/reports",
+        _url="new_quizzes",
+        **{"quiz_report[report_type]": "student_analysis",
+           "quiz_report[format]": REPORT_FORMAT},
+    )
+    return canvasapi.progress.Progress(requester, response.json()["progress"])
+
+
+def require_csv_report(text):
+    """Exit unless `text` looks like the CSV student-analysis report."""
+    header = text.lstrip().split("\n", 1)[0]
+    if text.lstrip()[:1] in ("[", "{") or (text.strip()
+                                            and "ItemID" not in header):
+        sys.exit("the student-analysis report is not the CSV format;"
+                 " a false answer cannot be told from a blank in it")
+
+
 def fetch_report(title, titles):
     """Download the student-analysis rows for the quiz with this title.
 
@@ -1427,7 +1519,6 @@ def fetch_report(title, titles):
     import canvaslms.cli.login
     from canvasapi import Canvas
     from canvaslms.cli.quizzes import (
-        create_new_quiz_report,
         filter_quizzes,
         is_new_quiz,
         poll_progress,
@@ -1451,14 +1542,16 @@ def fetch_report(title, titles):
         sys.exit(f"quiz {quiz.title!r} is not a New Quiz")
 
     progress = poll_progress(
-        create_new_quiz_report(course, quiz.id, canvas._Canvas__requester)
+        request_csv_report(course, quiz.id, canvas._Canvas__requester)
     )
     url = progress.results.get("url") if progress else None
     if not url:
         sys.exit("Canvas did not produce the student-analysis report")
     response = requests.get(url)
     response.raise_for_status()
-    rows = read_report(response.content.decode("utf-8-sig"), titles)
+    text = response.content.decode("utf-8-sig")
+    require_csv_report(text)
+    rows = read_report(text, titles)
     attach_logins(rows, course)
     return rows
 @
