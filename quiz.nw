@@ -5770,6 +5770,10 @@ types differ, huvudman is "mixed" once the row is verified; until
 then it stays empty and the row is listed in unmatched.csv with
 why = "types differ".  A school abroad cannot be written as a
 register school: leave such a row's name empty.
+
+A school whose principal changed between years has the type it had in
+the register year the stage is read in; when that year does not
+settle it, the row is listed in unmatched.csv with that reason.
 """
 
 import argparse
@@ -6010,6 +6014,9 @@ MIXED = "mixed"
 SEPARATOR = " ; "
 
 TYPES_DIFFER = "types differ"
+TYPE_UNSETTLED = (
+    "the type changed between years and the stage's year does not settle it"
+)
 @
 
 A table the register contradicts is an error the coder must see, with
@@ -6128,13 +6135,6 @@ the coder never chose.
 So a row finds the units in its municipality whose base name or full
 name has the same words as the name in the row, punctuation set aside,
 and nothing looser.
-The type is taken over all the years the units occur in.
-A school that changed principal between those years is therefore given
-both types joined by a slash, and such a row still counts as
-translated: the coder has to read the type, and whether the type of the
-student's own years should be taken instead is an open question rather
-than a rule.
-
 <<the register as the table names it>>=
 def words_of(name):
     """Return a name as its normalised words, punctuation dropped."""
@@ -6164,18 +6164,6 @@ def find_school(records, form, name, kommun):
 
 
 
-def describe(found):
-    """Return the derived columns for the records of one school."""
-    types = sorted(
-        {R.TYPE_OF_HUVUDMAN.get(r.huvudman, r.huvudman) for r in found}
-    )
-    return {
-        "register_units": " ".join(sorted({r.code for r in found})),
-        "register_years": " ".join(
-            sorted({year for r in found for year in r.years})
-        ),
-        "huvudman": "/".join(types),
-    }
 @
 
 The lookup must keep a friskola and a skola of one stem apart, and
@@ -6196,6 +6184,138 @@ def test_find_school_keeps_generic_variants_apart():
         assert sorted(record.code for record in found) == ["7", "8"]
         assert C.find_school(records, "grundskola", "Ekhamreskolan", "") == []
 @
+
+A school has one type in almost every case, but not in every one: a
+school taken over by another principal has units of both types in the
+mirror, one before the change and one after.
+Its type is then the one it had in the register year T1 reads for the
+stage---the nearest mirrored year to the stage's start, as in
+\cref{app:school-lookup}---since that is the year the student is taken
+to have been there.
+A school absent from that year, or of both types within it, has no
+type the table can settle, and its row is unmatched with that reason;
+the coder decides it.
+The register years column still lists every year the units occur in,
+so the coder can see the change.
+
+<<the register as the table names it>>=
+def stage_year(records, stage):
+    """Return the register year T1 reads for a stage, as a string.
+
+    The mirrored year of the stage's school form nearest to the year
+    the stage begins, the earlier one on a tie, as
+    lookup_schools.nearest_year chooses it.
+    """
+    form, wanted = R.STAGE_REGISTERS[stage]
+    years = {int(year) for record in records[form] for year in record.years}
+    return str(min(years, key=lambda year: (abs(year - wanted), year)))
+
+
+def school_type(found, year):
+    """Return a school's type: its one type, or its type in year.
+
+    Empty when its units had different types over the years and year
+    does not settle it (the school is absent from year, or of both
+    types in it).
+    """
+    types = {R.TYPE_OF_HUVUDMAN.get(r.huvudman, r.huvudman) for r in found}
+    if len(types) > 1:
+        types = {
+            R.TYPE_OF_HUVUDMAN.get(r.huvudman, r.huvudman)
+            for r in found
+            if year in r.years
+        }
+    return types.pop() if len(types) == 1 else ""
+
+
+def describe(found, year):
+    """Return the derived columns for the records of one school."""
+    return {
+        "register_units": " ".join(sorted({r.code for r in found})),
+        "register_years": " ".join(
+            sorted({year for r in found for year in r.years})
+        ),
+        "huvudman": school_type(found, year),
+    }
+@
+
+Let us see a school that changed principal read in each stage's year,
+alone and among several, and a school the stage's year does not hold:
+
+<<coding test functions>>=
+def changed_principal_records():
+    """Return records of two schools that changed principal in 2018.
+
+    Snöklintaskolan and Uggleboskolan are kommunal in 2016 and enskild
+    in 2020; Tranbackaskolan, enskild in 2018, is absent from 2020.
+    """
+    with scratch() as tmp_path:
+        make_registers(
+            tmp_path,
+            {
+                "grundskola-2016.csv": [
+                    ("Snöklintaskolan", "1", "Fjällmora", "Kommunal"),
+                    ("Uggleboskolan", "2", "Fjällmora", "Kommunal"),
+                    ("Tranbackaskolan", "3", "Fjällmora", "Kommunal"),
+                ],
+                "grundskola-2018.csv": [
+                    ("Tranbackaskolan", "3", "Fjällmora", "Enskild"),
+                ],
+                "grundskola-2020.csv": [
+                    ("Snöklintaskolan", "1", "Fjällmora", "Enskild"),
+                    ("Uggleboskolan", "2", "Fjällmora", "Enskild"),
+                ],
+            },
+        )
+        return C.read_records(str(tmp_path))
+
+
+def changed_row(stage, name, verified=""):
+    """Return a table row naming schools of the changed register."""
+    return {
+        "stage": stage,
+        "register_name": name,
+        "register_municipality": "Fjällmora",
+        "how": "judgement",
+        "verified": verified,
+    }
+
+
+def test_a_changed_principal_is_read_in_the_stage_year():
+    """A school of two types over the years gets the stage year's."""
+    records = changed_principal_records()
+    for stage, kind in (
+        ("lågstadiet", "kommunal"),
+        ("mellanstadiet", "kommunal"),
+        ("högstadiet", "enskild"),
+    ):
+        derived = C.lookup_row(changed_row(stage, "Snöklintaskolan"), records)
+        assert (derived["huvudman"], derived["why"]) == (kind, "")
+        assert "2016 2020" in derived["register_years"]
+
+
+def test_a_type_the_stage_year_cannot_settle_is_unmatched():
+    """A school absent from the stage's year has no type in the table."""
+    records = changed_principal_records()
+    row = changed_row("högstadiet", "Tranbackaskolan", verified="yes")
+    derived = C.lookup_row(row, records)
+    assert (derived["huvudman"], derived["why"]) == ("", C.TYPE_UNSETTLED)
+
+
+def test_several_schools_that_changed_principal_take_the_stage_year():
+    """Each named school is read in the stage's year, never as a/b."""
+    records = changed_principal_records()
+    name = "Snöklintaskolan ; Uggleboskolan"
+    for stage, kind in (("lågstadiet", "kommunal"), ("högstadiet", "enskild")):
+        derived = C.lookup_row(changed_row(stage, name), records)
+        assert derived["huvudman"] == kind
+    mixed = C.lookup_row(
+        changed_row("högstadiet", "Snöklintaskolan ; Tranbackaskolan", "yes"),
+        records,
+    )
+    assert (mixed["huvudman"], mixed["why"]) == ("", C.TYPE_UNSETTLED)
+@
+
 
 \paragraph{Proposing the table}
 
@@ -6335,9 +6455,9 @@ def fill_derived(row, records):
         derived = lookup_row(row, records)
     except TableError:
         return row
-    for column, value in derived.items():
+    for column in DERIVED:
         if not (row.get(column) or "").strip():
-            row[column] = value
+            row[column] = derived[column]
     return row
 
 
@@ -6371,16 +6491,8 @@ def propose(resolved, records, old_rows):
             continue
         row = auto_row(key, groups[key], records)
         if row["register_name"]:
-            row.update(
-                describe(
-                    find_school(
-                        records,
-                        form_of(row["stage"]),
-                        row["register_name"],
-                        row["register_municipality"],
-                    )
-                )
-            )
+            derived = lookup_row(row, records)
+            row.update({column: derived[column] for column in DERIVED})
         rows.append(row)
     return sorted(rows, key=row_order)
 @
@@ -6519,13 +6631,16 @@ def lookup_row(row, records):
     up in its municipality, or in the one municipality given for all.
     The units and years are listed per school, joined by SEPARATOR.
     A coder row's huvudman is the one the coder typed (coder_row).
-    Otherwise huvudman is the one school's, or the type all named
-    schools have;
-    when their types differ it is MIXED for a verified row and empty
-    otherwise.  An other-form row is never looked up: its huvudman is
-    other, and it must have a note and no register name.  Raises
-    TableError when a name is not in the register, the entries do not
-    pair up, or an other-form row breaks its rule.
+    Otherwise each school's type is read as school_type reads it in
+    the stage's register year, and huvudman is the one school's, or
+    the type all named schools have; when their types differ it is
+    MIXED for a verified row and empty otherwise, and when a school's
+    type is not settled it is empty.  An empty huvudman comes with
+    why, the reason the row is unmatched.  An other-form row is never
+    looked up: its huvudman is other, and it must have a note and no
+    register name.  Raises TableError when a name is not in the
+    register, the entries do not pair up, or an other-form row breaks
+    its rule.
     """
     derived = dict.fromkeys(DERIVED, "")
     names = entries(row.get("register_name"))
@@ -6550,21 +6665,23 @@ def lookup_row(row, records):
             f"{len(names)} school names but {len(places)} municipalities"
         )
     form = form_of(row["stage"])
+    year = stage_year(records, row["stage"])
     schools = []
     for name, place in zip(names, places):
         found = find_school(records, form, name, place)
         if not found:
             raise TableError(f"no {form} unit named {name!r} in {place!r}")
-        schools.append(describe(found))
+        schools.append(describe(found, year))
     types = {school["huvudman"] for school in schools}
-    if len(schools) == 1:
-        huvudman = schools[0]["huvudman"]
-    elif len(types) == 1 and "/" not in next(iter(types)):
+    why = ""
+    if "" in types:
+        huvudman, why = "", TYPE_UNSETTLED
+    elif len(types) == 1:
         huvudman = next(iter(types))
     elif (row.get("verified") or "").strip():
         huvudman = MIXED
     else:
-        huvudman = ""
+        huvudman, why = "", TYPES_DIFFER
     return {
         "register_units": SEPARATOR.join(
             school["register_units"] for school in schools
@@ -6573,6 +6690,7 @@ def lookup_row(row, records):
             school["register_years"] for school in schools
         ),
         "huvudman": huvudman,
+        "why": why,
     }
 @
 
@@ -6629,34 +6747,6 @@ def test_several_schools_types_differ():
         assert coded["huvudman_lågstadiet"] == ""
         assert unmatched[SEVERAL_KEY]["why"] == "types differ"
 
-
-
-def test_several_schools_that_changed_principal_are_mixed():
-    """Schools of two types each over the years have no common type."""
-    with scratch() as tmp_path:
-        make_registers(
-            tmp_path,
-            {
-                "grundskola-2016.csv": [
-                    ("Snöklintaskolan", "1", "Fjällmora", "Kommunal"),
-                    ("Uggleboskolan", "2", "Fjällmora", "Kommunal"),
-                ],
-                "grundskola-2020.csv": [
-                    ("Snöklintaskolan", "1", "Fjällmora", "Enskild"),
-                    ("Uggleboskolan", "2", "Fjällmora", "Enskild"),
-                ],
-            },
-        )
-        records = C.read_records(str(tmp_path))
-    row = {
-        "stage": "lågstadiet",
-        "register_name": "Snöklintaskolan ; Uggleboskolan",
-        "register_municipality": "Fjällmora",
-        "how": "several",
-    }
-    assert C.lookup_row(dict(row, verified=""), records)["huvudman"] == ""
-    verified = C.lookup_row(dict(row, verified="yes"), records)
-    assert verified["huvudman"] == "mixed"
 
 
 def test_several_schools_one_municipality_for_all():
@@ -6992,12 +7082,9 @@ def apply(students, rows, records, registers):
             "stage": key[0],
             "answer": row["answer"],
             "students": missing[key],
-            "why": (
-                TYPES_DIFFER
-                if entries(row.get("register_name"))
-                else "; ".join(
-                    part for part in (row.get("how"), row.get("note")) if part
-                )
+            "why": table[key][1].get("why")
+            or "; ".join(
+                part for part in (row.get("how"), row.get("note")) if part
             ),
         }
         for number, candidate in enumerate(
