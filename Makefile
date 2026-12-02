@@ -46,7 +46,8 @@ programs: quiz-background.json quiz-knowledge-start.json \
 	quiz-knowledge-end.json analyze_quiz.py analyze_episodes.py \
 	make_rspq.py analyze_rspq.py rspq-start.json rspq-end.json \
 	lookup_schools.py test_analyze_quiz.py \
-	test_lookup_schools.py
+	test_lookup_schools.py resolve_schools.py code_schools.py \
+	test_resolve_schools.py test_code_schools.py
 quiz-background.json: quiz.nw
 	${NOTANGLE.json}
 quiz-knowledge-start.json: quiz.nw
@@ -60,6 +61,14 @@ lookup_schools.py: quiz.nw
 test_analyze_quiz.py: quiz.nw
 	${NOTANGLE.py}
 test_lookup_schools.py: quiz.nw
+	${NOTANGLE.py}
+resolve_schools.py: quiz.nw
+	${NOTANGLE.py}
+code_schools.py: quiz.nw
+	${NOTANGLE.py}
+test_resolve_schools.py: quiz.nw
+	${NOTANGLE.py}
+test_code_schools.py: quiz.nw
 	${NOTANGLE.py}
 analyze_episodes.py: episodes.nw
 	${NOTANGLE.py}
@@ -76,8 +85,12 @@ rspq-start.json rspq-end.json &: make_rspq.py
 .PHONY: test
 test: analyze_quiz.py test_analyze_quiz.py
 test: lookup_schools.py test_lookup_schools.py
+test: resolve_schools.py test_resolve_schools.py
+test: code_schools.py test_code_schools.py
 	python3 test_analyze_quiz.py
 	python3 test_lookup_schools.py
+	python3 test_resolve_schools.py
+	python3 test_code_schools.py
 
 # The school register mirrors: one CSV per läsår from Skolverket's legacy
 # SIRIS export API.  It is the only public source for the register as it
@@ -151,7 +164,8 @@ clean:
 	${RM} quiz-knowledge-end.json analyze_quiz.py analyze_episodes.py
 	${RM} make_rspq.py analyze_rspq.py rspq-start.json rspq-end.json
 	${RM} test_analyze_quiz.py lookup_schools.py
-	${RM} test_lookup_schools.py
+	${RM} test_lookup_schools.py resolve_schools.py code_schools.py
+	${RM} test_resolve_schools.py test_code_schools.py
 
 INCLUDE_MAKEFILES?=./makefiles
 include ${INCLUDE_MAKEFILES}/noweb.mk

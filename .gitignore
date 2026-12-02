@@ -43,6 +43,10 @@ analyze_quiz.py
 test_analyze_quiz.py
 lookup_schools.py
 test_lookup_schools.py
+resolve_schools.py
+test_resolve_schools.py
+code_schools.py
+test_code_schools.py
 analyze_episodes.py
 make_rspq.py
 analyze_rspq.py
@@ -56,3 +60,15 @@ _minted*
 
 # Coding sheet: names, logins and free-text answers (never commit)
 quiz-coding-sheet.csv
+
+# The school resolution and the coder's table of school names: written
+# beside the sheet by resolve_schools.py and code_schools.py, or kept
+# there by the coder, and naming schools (never commit)
+schools-resolution.csv
+schools-key.csv
+schools-to-verify.csv
+handcheck.csv
+school-names.csv
+schools-coded.csv
+unmatched.csv
+synonyms.csv
